@@ -4,7 +4,7 @@
   "private": true,
   "description": "Importador de atividades do Strava para JSON local (NestJS)",
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "scripts": {
     "build": "nest build",

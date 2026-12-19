@@ -17,7 +17,7 @@ npm i @nestjs/config
   (veja `src/app.module.ts`).
 - Copie `.env.example` para `.env` e preencha.
 - Adicione `.env` e `data/` ao `.gitignore` (tokens ficam em `data/tokens.json`).
-- Requer Node 18+ (usa `fetch` nativo).
+- Requer Node 22+ (Nest CLI 12 e `@nestjs/*` 12; usa `fetch` nativo).
 
 Para rodar este repositório diretamente: `npm install`, copie `.env.example` para `.env` e preencha.
 
