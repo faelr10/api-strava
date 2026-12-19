@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meus treinos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f5f7;--card:#fff;--tx:#14181f;--mut:#667085;--bd:#e3e6eb;--bar:#c9ced8;--ac:#fc4c02;--ac-soft:#fff0ea;
+ --num:"Barlow Condensed","Arial Narrow",Arial,sans-serif;--body:"Barlow",system-ui,Arial,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#101318;--card:#181c23;--tx:#eef0f4;--mut:#99a1b0;--bd:#262c36;--bar:#3a4252;--ac-soft:#2a1a13}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 var(--body)}
+.wrap{max-width:1120px;margin:0 auto;padding:28px 20px 48px}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{font:600 34px/1 var(--num);margin:0 0 6px;letter-spacing:.2px}
+.sub{color:var(--mut);font-size:14px}
+button,select,input{font:inherit;color:inherit}
+.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:10px 18px;font-weight:500;cursor:pointer}
+.btn:focus-visible,select:focus-visible,input:focus-visible,tr:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.btn[disabled]{opacity:.65;cursor:progress}
+.stats{display:flex;gap:44px;flex-wrap:wrap;padding:0 0 22px;margin-bottom:22px;border-bottom:1px solid var(--bd)}
+.stat b{display:block;font:600 40px/1 var(--num)}
+.stat span{color:var(--mut);font-size:13px}
+.layout{display:grid;grid-template-columns:1fr 340px;gap:20px;align-items:start}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px}
+.tools{display:flex;gap:10px;padding:14px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+.tools input,.tools select{background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+.tools input{flex:1;min-width:140px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;min-width:560px}
+th{text-align:left;font-weight:500;color:var(--mut);font-size:13px;padding:10px 14px}
+td{padding:11px 14px;border-top:1px solid var(--bd);white-space:nowrap}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:var(--bg)}
+tbody tr.sel{background:var(--ac-soft)}
+td.n{font-family:var(--num);font-size:19px;font-weight:600}
+.dist{display:flex;align-items:center;gap:10px;min-width:170px}
+.bar{height:8px;border-radius:4px;background:var(--bar)}
+.bar.pr{background:var(--ac)}
+.tag{font-size:12px;color:var(--ac);font-weight:500}
+.mut{color:var(--mut)}
+.empty{padding:36px 14px;text-align:center;color:var(--mut)}
+aside{position:sticky;top:16px;padding:20px}
+aside h2{font:600 26px/1.1 var(--num);margin:0 0 4px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px 12px;margin:18px 0}
+.grid b{display:block;font:600 26px/1 var(--num)}
+.grid span{font-size:13px;color:var(--mut)}
+h3{font-size:14px;margin:18px 0 8px;font-weight:500}
+.be{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--bd)}
+.be b{font-family:var(--num);font-size:18px;font-weight:600}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:10px 16px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <header>
+  <div>
+   <h1>Meus treinos</h1>
+   <div class="sub" id="sync-info">Importado do Strava. Última sincronização: 16/12/2026 às 19:02</div>
+  </div>
+  <button class="btn" id="sync">Sincronizar com o Strava</button>
+ </header>
+
+ <section class="stats" id="stats" aria-live="polite"></section>
+
+ <div class="layout">
+  <section class="card">
+   <div class="tools">
+    <input id="q" type="search" placeholder="Buscar pelo nome da corrida" aria-label="Buscar corrida">
+    <select id="period" aria-label="Período">
+     <option value="0">Todo o período</option>
+     <option value="7">Últimos 7 dias</option>
+     <option value="30">Últimos 30 dias</option>
+    </select>
+   </div>
+   <div class="scroll">
+    <table>
+     <thead><tr><th>Data</th><th>Corrida</th><th>Distância</th><th>Tempo</th><th>Pace</th><th>Subida</th></tr></thead>
+     <tbody id="rows"></tbody>
+    </table>
+   </div>
+   <div class="empty" id="empty" hidden>Nenhuma corrida encontrada. Mude a busca ou o período.</div>
+  </section>
+
+  <aside class="card" id="detail"></aside>
+ </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+/* TODO (Cursor): trocar MOCK por  fetch('/strava/activities?limit=500').then(r => r.json())
+   Campos usados (iguais aos do Strava): id, name, sport_type, start_date_local, distance (m),
+   moving_time (s), elapsed_time (s), total_elevation_gain (m), max_speed (m/s), pr_count, achievement_count.
+   best_efforts só vem com POST /strava/sync?details=true (campo best_efforts: [{name, elapsed_time}]). */
+const BE_NAMES=["400 m","1/2 milha","1 km","1 milha","2 milhas","5 km","10 km"];
+const MOCK=[
+[1,"Corrida ao entardecer","2026-12-16T18:26:42",5000,1721,1881,37,6.1,10,10,[118,246,314,509,1034,1878,0]],
+[2,"Corrida ao entardecer","2026-12-15T18:44:38",581,379,394,9,3.0,0,1,[274,0,0,0,0,0,0]],
+[3,"Corrida ao entardecer","2026-12-15T18:14:27",5005,1786,1798,96,7.3,10,10,[119,247,314,519,1083,1796,0]],
+[4,"Corrida vespertina","2026-12-12T17:38:00",10021,4157,4286,77,4.5,2,2,[153,313,394,637,1288,2006,4274]],
+[5,"Corrida ao entardecer","2026-12-09T18:14:50",3348,1678,1708,64,6.1,2,2,[99,295,349,723,1608,0,0]],
+[6,"Corrida vespertina","2026-12-03T17:53:26",10078,4147,4229,78,7.6,2,3,[129,278,353,589,1234,2047,4195]],
+[7,"Corrida ao entardecer","2026-12-01T18:10:44",4101,2238,2241,75,4.0,0,2,[182,373,473,790,1612,0,0]],
+[8,"Corrida matinal","2026-11-28T09:05:36",4161,2173,2266,2,4.2,0,0,[175,365,458,774,1641,0,0]],
+[9,"Corrida ao entardecer","2026-11-27T18:07:45",3021,1282,1299,23,9.6,0,0,[145,313,395,639,0,0,0]],
+[10,"Corrida ao entardecer","2026-11-26T18:15:26",2582,949,981,49,9.9,6,6,[108,254,355,556,0,0,0]],
+[11,"Corrida ao entardecer","2026-11-26T18:06:00",2000,905,905,0,0,0,0,[0,0,0,0,0,0,0]],
+[12,"Corrida ao entardecer","2026-11-25T18:09:06",6501,2722,2743,127,6.4,0,3,[133,296,376,630,1320,2049,0]],
+[13,"Corrida ao entardecer","2026-11-22T18:10:14",540,385,419,9,2.4,0,0,[309,0,0,0,0,0,0]],
+[14,"Corrida vespertina","2026-11-22T17:48:33",3005,1221,1286,58,4.8,2,2,[110,289,345,593,0,0,0]],
+[15,"Corrida vespertina","2026-11-21T15:21:00",4649,1725,1747,34,4.2,4,4,[137,278,352,570,1159,0,0]]
+].map(a=>({id:a[0],name:a[1],start_date_local:a[2],distance:a[3],moving_time:a[4],elapsed_time:a[5],
+ total_elevation_gain:a[6],max_speed:a[7],pr_count:a[8],achievement_count:a[9],
+ best_efforts:a[10].map((s,i)=>s?{name:BE_NAMES[i],elapsed_time:s}:null).filter(Boolean)}));
+
+let data=MOCK, selected=MOCK[0].id;
+const $=id=>document.getElementById(id);
+const km=m=>(m/1000).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const clock=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=Math.round(s%60);
+ const p=n=>String(n).padStart(2,"0");return h?`${h}:${p(m)}:${p(x)}`:`${m}:${p(x)}`};
+const pace=a=>a.distance?clock(a.moving_time/(a.distance/1000)):"-";
+const date=a=>new Date(a.start_date_local).toLocaleDateString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric"});
+const time=a=>a.start_date_local.slice(11,16);
+
+function filtered(){
+ const q=$("q").value.trim().toLowerCase(), days=+$("period").value;
+ const ref=Math.max(...data.map(a=>+new Date(a.start_date_local)));
+ return data.filter(a=>a.name.toLowerCase().includes(q)&&(!days||ref-new Date(a.start_date_local)<=days*864e5))
+  .sort((a,b)=>b.start_date_local.localeCompare(a.start_date_local));
+}
+function render(){
+ const list=filtered();
+ const dist=list.reduce((s,a)=>s+a.distance,0), mov=list.reduce((s,a)=>s+a.moving_time,0);
+ $("stats").innerHTML=[
+  [list.length,"corridas"],[km(dist).replace(",00","")+" km","distância total"],
+  [clock(mov),"tempo em movimento"],[dist?clock(mov/(dist/1000)):"-","pace médio por km"],
+  [Math.round(list.reduce((s,a)=>s+a.total_elevation_gain,0))+" m","subida acumulada"]
+ ].map(([v,l])=>`<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+ const max=Math.max(...list.map(a=>a.distance),1);
+ $("rows").innerHTML=list.map(a=>`<tr tabindex="0" data-id="${a.id}" class="${a.id===selected?"sel":""}">
+  <td>${date(a)}<div class="mut" style="font-size:12px">${time(a)}</div></td>
+  <td>${a.name}${a.pr_count?`<div class="tag">${a.pr_count} PR${a.pr_count>1?"s":""}</div>`:""}</td>
+  <td><div class="dist"><span class="n" style="min-width:58px;font-family:var(--num);font-size:19px;font-weight:600">${km(a.distance)} km</span>
+   <div class="bar ${a.pr_count?"pr":""}" style="width:${Math.max(a.distance/max*100,3)}px;max-width:100px"></div></div></td>
+  <td class="n">${clock(a.moving_time)}</td><td class="n">${pace(a)}</td><td>${Math.round(a.total_elevation_gain)} m</td></tr>`).join("");
+ $("empty").hidden=list.length>0;
+ detail(data.find(a=>a.id===selected));
+}
+function detail(a){
+ if(!a){$("detail").innerHTML='<div class="empty">Selecione uma corrida para ver os detalhes.</div>';return}
+ $("detail").innerHTML=`<h2>${a.name}</h2><div class="sub">${date(a)} às ${time(a)}</div>
+  <div class="grid">
+   <div><b>${km(a.distance)} km</b><span>distância</span></div><div><b>${clock(a.moving_time)}</b><span>tempo em movimento</span></div>
+   <div><b>${pace(a)}</b><span>pace médio por km</span></div><div><b>${clock(a.elapsed_time)}</b><span>tempo total</span></div>
+   <div><b>${Math.round(a.total_elevation_gain)} m</b><span>subida</span></div>
+   <div><b>${a.max_speed?(a.max_speed*3.6).toFixed(1).replace(".",","):"-"} km/h</b><span>velocidade máxima</span></div>
+   <div><b>${a.achievement_count}</b><span>conquistas</span></div><div><b>${a.pr_count}</b><span>recordes pessoais</span></div>
+  </div>
+  <h3>Melhores tempos nesta corrida</h3>
+  ${a.best_efforts.length?a.best_efforts.map(e=>`<div class="be"><span>${e.name}</span><b>${clock(e.elapsed_time)}</b></div>`).join("")
+   :'<div class="mut">Sem melhores tempos. Rode a sincronização com detalhes para trazer esses dados.</div>'}`;
+}
+function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");setTimeout(()=>e.classList.remove("on"),2400)}
+$("rows").addEventListener("click",e=>{const r=e.target.closest("tr");if(r){selected=+r.dataset.id;render()}});
+$("rows").addEventListener("keydown",e=>{if(e.key==="Enter"){const r=e.target.closest("tr");if(r){selected=+r.dataset.id;render()}}});
+$("q").addEventListener("input",render);$("period").addEventListener("change",render);
+$("sync").addEventListener("click",()=>{ /* TODO (Cursor): POST /strava/sync, depois recarregar a lista */
+ const b=$("sync");b.disabled=true;b.textContent="Sincronizando...";
+ setTimeout(()=>{b.disabled=false;b.textContent="Sincronizar com o Strava";toast("Sincronizado: 0 corridas novas")},1200)});
+render();
+</script>
+</body>
+</html>
