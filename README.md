@@ -1,7 +1,8 @@
 # Importador de dados do Strava (NestJS)
 
-Módulo NestJS que conecta na sua conta do Strava via OAuth e importa suas atividades
-para arquivos JSON locais (`./data`).
+Módulo NestJS que conecta contas do Strava via OAuth e importa as atividades
+de cada atleta para arquivos JSON locais (`./data/<id-do-atleta>`). Cada sessão
+vê e analisa só os próprios dados.
 
 ## 1. Criar o app no Strava
 1. Acesse https://www.strava.com/settings/api e crie uma aplicação.
@@ -16,7 +17,8 @@ npm i @nestjs/config
 - Importe `StravaModule` e `ConfigModule.forRoot({ isGlobal: true })` no seu `AppModule`
   (veja `src/app.module.ts`).
 - Copie `.env.example` para `.env` e preencha.
-- Adicione `.env` e `data/` ao `.gitignore` (tokens ficam em `data/tokens.json`).
+- Adicione `.env` e `data/` ao `.gitignore` (tokens ficam em `data/<id-do-atleta>/tokens.json`).
+- Preencha `SESSION_SECRET` no `.env` (um texto longo e aleatório). Sem ele, o servidor gera um e grava em `data/.session-secret`.
 - Requer Node 22+ (Nest CLI 12 e `@nestjs/*` 12; usa `fetch` nativo).
 
 Para rodar este repositório diretamente: `npm install`, copie `.env.example` para `.env` e preencha.
@@ -25,10 +27,13 @@ Para rodar este repositório diretamente: `npm install`, copie `.env.example` pa
 ```bash
 npm run start:dev
 ```
-1. Abra `http://localhost:3000/strava/connect` no navegador e autorize.
-2. Importe: `curl -X POST http://localhost:3000/strava/sync`
-3. Consulte: `http://localhost:3000/strava/activities?limit=10&sport=Run`
+1. Abra `http://localhost:3000/strava/connect` no navegador e autorize. O callback cria um cookie de sessão e volta ao painel.
+2. Importe: no painel, **Sincronizar com o Strava**, ou `curl -X POST http://localhost:3000/strava/sync --cookie "strava_session=..."`
+3. Consulte: `http://localhost:3000/strava/activities?limit=10&sport=Run` (também exige a sessão)
 4. Uma atividade (detalhe, se já baixado): `http://localhost:3000/strava/activities/<id>`
+5. Outra pessoa entra pelo mesmo `/strava/connect` com a própria conta do Strava. Os dados não se misturam.
+
+Sem sessão, as rotas de dados respondem 401. `POST /strava/logout` encerra a sessão; os arquivos do atleta permanecem.
 
 Opções do sync:
 | Chamada | O que faz |
@@ -49,7 +54,7 @@ dos seus dados: carga dos últimos 7 e 28 dias, descanso, tendência de ritmo e 
   (o `.env` só é lido na inicialização). A chave fica apenas no servidor.
 - **Objetivo:** defina no painel (chip "Definir objetivo" no topo do Treinador) ou com
   `PUT /coach/objetivo` `{ "objetivo": "correr 10 km em 55 min" }` (até 300 caracteres; texto vazio apaga).
-  Fica salvo em `data/objetivo.txt` e é enviado ao modelo em toda conversa. `GET /coach/objetivo` lê o valor atual.
+  Fica salvo em `data/<id-do-atleta>/objetivo.txt` e é enviado ao modelo em toda conversa. `GET /coach/objetivo` lê o valor atual.
   Escreva distância, tempo e, se quiser, prazo: "10 km em 55 min até 31/03/2027", "meia maratona em 2h10",
   "5 km no ritmo 5:30/km em 12 semanas".
 - **Metodologia dos treinos** (regras codificadas em `training-data.ts` e no prompt):
@@ -82,6 +87,8 @@ dos seus dados: carga dos últimos 7 e 28 dias, descanso, tendência de ritmo e 
 - O access token dura cerca de 6 horas; a renovação é automática (refresh token).
 - O sync incremental reconsulta os últimos 7 dias para pegar atividades enviadas com atraso.
   Edições em atividades antigas (nome, tipo) só são capturadas com `full=true`.
-- Os detalhes são baixados apenas para atividades que ainda não têm o arquivo em `data/details/`.
-- Armazenamento em JSON serve para uso pessoal. Para um banco de dados, troque apenas
+- Os detalhes são baixados apenas para atividades que ainda não têm o arquivo em `data/<id-do-atleta>/details/`.
+- Dados no formato antigo (`data/tokens.json`, `data/activities.json`, etc.) são movidos na inicialização para a pasta do atleta.
+- Apps novos do Strava começam com capacidade de 1 atleta; no painel da API dá para subir para 10. O limite de requisições é do app, compartilhado entre os usuários.
+- Armazenamento em JSON serve para poucos usuários. Para um banco de dados, troque apenas
   a classe `StravaStorage`, mantendo os mesmos métodos.

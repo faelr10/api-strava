@@ -38,7 +38,8 @@ h1{font:700 36px/1 var(--num);margin:0 0 6px}
 .btn svg{width:16px;height:16px;display:none}
 .btn.busy svg{display:block;animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.head-acts{display:flex;align-items:center;gap:10px}
+.head-acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.who{font-size:14px;font-weight:600;color:var(--mut);white-space:nowrap}
 .theme{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--bd);border-radius:999px;padding:9px 14px;cursor:pointer;font-size:14px;font-weight:500;transition:border-color .15s}
 .theme:hover{border-color:var(--mut)}
 .theme svg{width:16px;height:16px}
@@ -228,7 +229,9 @@ main{container-type:inline-size}
    <div class="sub" id="sync-info" aria-live="polite">Carregando...</div>
   </div>
   <div class="head-acts">
+  <span class="who" id="who" hidden></span>
   <button class="theme" id="theme" type="button"></button>
+  <button class="theme" id="logout" type="button" hidden>Sair</button>
   <button class="btn" id="sync"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2M3 12A9 9 0 0 1 18.5 5.8"/><path d="M21 4v5h-5M3 20v-5h5"/></svg><span>Sincronizar com o Strava</span></button>
   </div>
  </header>
@@ -290,6 +293,7 @@ main{container-type:inline-size}
 
 <script>
 let data=[], selected=null, phase="loading", days=0, pbs={}, introDone=false, onlyPr=false, sortIdx=0, shown=2;
+let athleteId=null, athleteName="";
 const SORTS=[["recent","mais recentes"],["long","mais longas"],["fast","mais rápidas"]];
 const PAGE_WEEKS=2, PAGE_RUNS=8;
 const $=id=>document.getElementById(id);
@@ -323,6 +327,19 @@ const BE_NAMES={"400m":"400 m","1/2 mile":"1/2 milha","1K":"1 km","1 mile":"1 mi
 const prs=a=>a.pr_count||(a.best_efforts||[]).filter(e=>e.pr_rank===1).length;
 const CONNECT='<a class="link" href="/strava/connect">Conectar com o Strava</a>';
 const store={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const chatKey=()=>athleteId?`coach-chat-${athleteId}`:"coach-chat";
+function setSession(status){
+ athleteId=status?.athlete?.id??null;athleteName=status?.athlete?.name||"";
+ const who=$("who"), out=$("logout"), label=$("sync").querySelector("span");
+ who.hidden=!athleteName;who.textContent=athleteName;
+ out.hidden=!athleteId;
+ label.textContent=athleteId?"Sincronizar com o Strava":"Conectar com o Strava";
+}
+function showLogin(){
+ setSession(null);data=[];selected=null;pbs={};chat=[];goal="";phase="login";
+ $("sync-info").innerHTML=`Entre com o Strava para ver só os seus treinos. ${CONNECT}`;
+ renderGoal();renderChat();renderDashboard();renderList();
+}
 
 function countUp(el,to,fmt,dur=900){
  if(!el)return;
@@ -553,6 +570,7 @@ function renderList(){
  if(phase!=="ready"){
   $("summary").innerHTML="";$("rows").innerHTML="";foot.hidden=true;
   setEmpty(phase==="loading"?"Carregando corridas..."
+   :phase==="login"?`Entre com o Strava para ver as suas corridas. ${CONNECT}`
    :'Não foi possível carregar as corridas. Verifique se o servidor está rodando. <button class="link" id="retry">Tentar de novo</button>');
   if(phase==="error")$("retry").addEventListener("click",()=>load());
   return;
@@ -587,21 +605,30 @@ function renderDashboard(){renderKpis();renderVolume();renderPace()}
 
 /* ---------- carregamento e sincronização ---------- */
 function syncInfo(status){
+ if(!athleteId){$("sync-info").innerHTML=`Entre com o Strava para ver só os seus treinos. ${CONNECT}`;return}
  if(status&&!status.connected){$("sync-info").innerHTML=`Strava desconectado. ${CONNECT} e depois sincronize.`;return}
  const last=status?.lastSyncAt?new Date(status.lastSyncAt):data.length?local(data[0]):null;
- $("sync-info").textContent=last?`Importado do Strava. Última sincronização: ${fmtDate(last)} às ${fmtTime(last)}`
-  :"Importado do Strava. Ainda não sincronizado.";
+ const who=athleteName?`${athleteName}. `:"";
+ $("sync-info").textContent=last?`${who}Importado do Strava. Última sincronização: ${fmtDate(last)} às ${fmtTime(last)}`
+  :`${who}Importado do Strava. Ainda não sincronizado.`;
 }
 let toastTimer;
 function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove("on"),3500)}
 async function load({quiet=false}={}){
  if(!quiet){phase="loading";renderDashboard();renderList()}
  try{
-  const [ra,rs]=await Promise.all([fetch("/strava/activities?limit=500"),fetch("/strava/status")]);
+  const rs=await fetch("/strava/status");
+  if(rs.status===401){showLogin();return}
+  if(!rs.ok)throw new Error(`HTTP ${rs.status}`);
+  const status=await rs.json();
+  setSession(status);
+  restoreChat();
+  const ra=await fetch("/strava/activities?limit=500");
+  if(ra.status===401){showLogin();return}
   if(!ra.ok)throw new Error(`HTTP ${ra.status}`);
   data=(await ra.json()).filter(isRun).sort((a,b)=>b.start_date_local.localeCompare(a.start_date_local));
   pbs={};for(const a of data)for(const e of a.best_efforts||[])if(!pbs[e.name]||e.elapsed_time<pbs[e.name])pbs[e.name]=e.elapsed_time;
-  syncInfo(rs.ok?await rs.json():null);
+  syncInfo(status);
   if(selected!=null&&!data.some(a=>a.id===selected))selected=null;
   if(!quiet&&selected==null)selected=data.find(a=>prs(a))?.id??data[0]?.id??null;
   phase="ready";
@@ -609,14 +636,15 @@ async function load({quiet=false}={}){
   phase="error";
   $("sync-info").textContent="Sem conexão com o servidor.";
  }
- renderDashboard();renderList();
+ renderDashboard();renderList();renderChat();
  if(phase==="ready")setTimeout(()=>introDone=true,1600);
 }
 async function sync(){
+ if(!athleteId){location.href="/strava/connect";return}
  const b=$("sync"),label=b.querySelector("span");b.disabled=true;b.classList.add("busy");label.textContent="Sincronizando...";
  try{
   const r=await fetch("/strava/sync?details=true",{method:"POST"});
-  if(r.status===401){syncInfo({connected:false});toast("Conecte o Strava para sincronizar.");return}
+  if(r.status===401){showLogin();toast("Conecte o Strava para sincronizar.");return}
   if(r.status===409){toast("Já existe uma sincronização em andamento.");return}
   if(!r.ok){const body=await r.json().catch(()=>null);toast(`Erro ao sincronizar: ${body?.message||`HTTP ${r.status}`}`);return}
   const s=await r.json();
@@ -625,7 +653,7 @@ async function sync(){
   await load({quiet:true});
  }catch{
   toast("Erro de rede ao sincronizar. Verifique se o servidor está rodando.");
- }finally{b.disabled=false;b.classList.remove("busy");label.textContent="Sincronizar com o Strava"}
+ }finally{b.disabled=false;b.classList.remove("busy");label.textContent=athleteId?"Sincronizar com o Strava":"Conectar com o Strava"}
 }
 
 $("rows").addEventListener("click",e=>{
@@ -645,6 +673,10 @@ $("period").addEventListener("click",e=>{const btn=e.target.closest("button");if
 $("only-pr").addEventListener("click",e=>{onlyPr=!onlyPr;e.currentTarget.setAttribute("aria-pressed",onlyPr);resetPage()});
 $("sort").addEventListener("click",e=>{sortIdx=(sortIdx+1)%SORTS.length;e.currentTarget.textContent=`Ordenar: ${SORTS[sortIdx][1]}`;resetPage()});
 $("sync").addEventListener("click",sync);
+$("logout").addEventListener("click",async()=>{
+ try{await fetch("/strava/logout",{method:"POST"})}catch{}
+ location.reload();
+});
 let resizeTimer;addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(phase==="ready"){renderVolume();renderPace()}},150)});
 
 /* ---------- treinador ---------- */
@@ -698,7 +730,17 @@ function replyContext(){
   note:runs.length?`Baseado em ${plural(runs.length,"corrida","corridas")}, de ${fmtShort(local(runs[0]))} a ${fmtShort(local(runs[runs.length-1]))}.${hr?"":" Sem dados de frequência cardíaca."}`
    :"Sem corridas nas últimas 4 semanas."};
 }
-let chat=store.get("coach-chat",[]), busy=false, goal="";
+let chat=[], busy=false, goal="";
+function restoreChat(){
+ if(!athleteId){chat=[];return}
+ const key=chatKey();
+ chat=store.get(key,null);
+ if(chat==null){
+  const legacy=store.get("coach-chat",null);
+  chat=Array.isArray(legacy)?legacy:[];
+  if(chat.length)store.set(key,chat);
+ }else if(!Array.isArray(chat))chat=[];
+}
 function renderGoal(){const g=$("goal");g.textContent=goal?`Objetivo: ${goal}`:"Definir objetivo";g.title=goal?`Objetivo: ${goal} (clique para editar)`:"Clique para definir seu objetivo"}
 function botHtml(m,last){
  const b=m.body||{}, v=b.validacao||{}, ok=v.status==="aprovado", bad=v.status==="reprovado";
@@ -714,7 +756,7 @@ function botHtml(m,last){
 }
 function renderChat({animate=false,typing=false,error=""}={}){
  const box=$("msgs");
- if(!chat.length&&!typing&&!error){box.innerHTML='<p class="intro">Pergunte sobre sua evolução ou peça o treino de hoje. O treinador analisa suas corridas das últimas 4 semanas e confere cada plano antes de responder.</p>';return}
+ if(!chat.length&&!typing&&!error){box.innerHTML=athleteId?'<p class="intro">Pergunte sobre sua evolução ou peça o treino de hoje. O treinador analisa suas corridas das últimas 4 semanas e confere cada plano antes de responder.</p>':'<p class="intro">Conecte o Strava para o treinador analisar só as suas corridas.</p>';return}
  const lastBot=chat.map(m=>m.role).lastIndexOf("assistant");
  box.innerHTML=chat.map((m,i)=>`<div class="msg ${m.role==="user"?"user":"bot"}${animate&&i===chat.length-1?" new":""}" data-i="${i}">${m.role==="user"?esc(m.content):botHtml(m,i===lastBot&&i===chat.length-1)}</div>`).join("")
   +(typing?'<div class="typing" role="status" aria-label="O treinador está analisando seus treinos"><i></i><i></i><i></i></div>':"")
@@ -724,15 +766,17 @@ function renderChat({animate=false,typing=false,error=""}={}){
 function setBusy(v){busy=v;$("chat-send").disabled=v;$("chat-send").textContent=v?"Pensando...":"Enviar"}
 async function ask(text,{redo=false}={}){
  text=text.trim();if(!text||busy)return;
+ if(!athleteId){toast("Conecte o Strava para falar com o treinador.");return}
  if(!redo)chat.push({role:"user",content:text});
  $("chat-input").value="";autosize();setBusy(true);renderChat({animate:!redo,typing:true});
  try{
   const r=await fetch("/coach/chat",{method:"POST",headers:{"Content-Type":"application/json"},
    body:JSON.stringify({messages:chat.map(({role,content})=>({role,content}))})});
   const body=await r.json().catch(()=>null);
+  if(r.status===401){showLogin();throw new Error("Conecte o Strava para falar com o treinador.")}
   if(!r.ok)throw new Error(`Não consegui responder: ${body?.message||`HTTP ${r.status}`}. Tente de novo.`);
   chat.push({role:"assistant",content:body.reply,body:{label:body.label,validacao:body.validacao,ferramentas:body.ferramentas},ctx:phase==="ready"?replyContext():null});
-  store.set("coach-chat",chat);renderChat({animate:true});
+  store.set(chatKey(),chat);renderChat({animate:true});
  }catch(err){
   if(!redo){chat.pop();$("chat-input").value=text;autosize()}
   renderChat({error:err instanceof TypeError?"Erro de rede ao falar com o treinador. Verifique se o servidor está rodando.":err.message});
@@ -756,12 +800,13 @@ $("msgs").addEventListener("click",async e=>{
    `${m.body?.label||"Treino"} · ${fmtDate(new Date())}\n${question?`Pedido: ${question}\n`:""}${v.resumo?`Plano: ${v.resumo}\n`:""}\n${m.content}\n`);
   toast("Treino salvo como arquivo.");
  }else if(btn.dataset.act==="redo"&&!busy){
-  chat.splice(i,1);store.set("coach-chat",chat);ask(chat[chat.length-1].content,{redo:true});
+  chat.splice(i,1);store.set(chatKey(),chat);ask(chat[chat.length-1].content,{redo:true});
  }
 });
-$("new-chat").addEventListener("click",()=>{if(busy)return;chat=[];store.set("coach-chat",chat);renderChat();$("chat-input").focus()});
+$("new-chat").addEventListener("click",()=>{if(busy)return;chat=[];if(athleteId)store.set(chatKey(),chat);renderChat();$("chat-input").focus()});
 async function loadGoal(){
- try{const r=await fetch("/coach/objetivo");if(r.ok)goal=(await r.json()).objetivo||""}catch{}
+ if(!athleteId){goal="";renderGoal();return}
+ try{const r=await fetch("/coach/objetivo");if(r.status===401){showLogin();return}if(r.ok)goal=(await r.json()).objetivo||""}catch{}
  renderGoal();
 }
 async function saveGoal(text){
@@ -776,6 +821,7 @@ async function saveGoal(text){
  }catch(err){goal=prev;renderGoal();toast(`Não foi possível salvar o objetivo: ${err.message}`)}
 }
 $("goal").addEventListener("click",()=>{
+ if(!athleteId){toast("Conecte o Strava para definir o objetivo.");return}
  const chip=$("goal"), input=Object.assign(document.createElement("input"),{className:"goal-in",value:goal,maxLength:300,placeholder:"Ex.: 10 km em 55 min até 31/03/2027"});
  input.setAttribute("aria-label","Seu objetivo de corrida: distância, tempo e prazo opcional (Enter salva, Esc cancela)");
  let done=false;
@@ -807,7 +853,7 @@ function applyTheme(){
 $("theme").addEventListener("click",()=>{theme=ORDER[(ORDER.indexOf(theme)+1)%3];store.set("theme",theme);applyTheme();toast(`Tema: ${THEMES[theme][0]}`)});
 systemDark.addEventListener("change",()=>{if(theme==="system")applyTheme()});
 applyTheme();
-renderGoal();renderChat();load();loadGoal();
+renderGoal();renderChat();load().then(loadGoal);
 </script>
 </body>
 </html>

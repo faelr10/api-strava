@@ -37,6 +37,7 @@ export interface StravaStatus {
   connected: boolean;
   lastSyncAt: string | null;
   total: number;
+  athlete: { id: number; name: string } | null;
 }
 
 export interface SyncOptions {

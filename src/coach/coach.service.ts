@@ -75,29 +75,32 @@ export class CoachService {
     private readonly goals: GoalStorage,
   ) {}
 
-  async chat(messages: unknown): Promise<ChatReply> {
+  async chat(athleteId: number, messages: unknown): Promise<ChatReply> {
     const history = this.validate(messages);
     const apiKey = this.config.get<string>('OPENAI_API_KEY');
     if (!apiKey) {
       throw new ServiceUnavailableException('OPENAI_API_KEY não configurada no .env');
     }
 
-    const [workoutType, data] = await Promise.all([this.classify(apiKey, history), this.trainingData()]);
+    const [workoutType, data] = await Promise.all([
+      this.classify(apiKey, history),
+      this.trainingData(athleteId),
+    ]);
     const goal = data.goalText;
     return this.runAgent(apiKey, workoutType, data, history, goal);
   }
 
-  async trainingData(): Promise<TrainingData> {
-    const activities = await this.storage.getActivities();
+  async trainingData(athleteId: number): Promise<TrainingData> {
+    const activities = await this.storage.getActivities(athleteId);
     const details = new Map<number, ActivityDetail>();
     await Promise.all(
       activities.map(async (a) => {
-        const d = await this.storage.getDetail(a.id);
+        const d = await this.storage.getDetail(athleteId, a.id);
         if (d) details.set(a.id, d as ActivityDetail);
       }),
     );
     const data = new TrainingData(activities, details);
-    data.goalText = await this.goals.get();
+    data.goalText = await this.goals.get(athleteId);
     return data;
   }
 

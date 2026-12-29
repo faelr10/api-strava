@@ -1,22 +1,18 @@
 import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as path from 'path';
+import { StravaStorage } from '../strava/strava.storage';
 
 export const MAX_GOAL = 300;
 
-/** Objetivo do atleta em texto puro, em `<STRAVA_DATA_DIR>/objetivo.txt`. */
+/** Objetivo do atleta em texto puro, em `<STRAVA_DATA_DIR>/<athleteId>/objetivo.txt`. */
 @Injectable()
 export class GoalStorage {
-  private readonly file: string;
+  constructor(private readonly storage: StravaStorage) {}
 
-  constructor(config: ConfigService) {
-    this.file = path.resolve(config.get<string>('STRAVA_DATA_DIR') || './data', 'objetivo.txt');
-  }
-
-  async get(): Promise<string | null> {
+  async get(athleteId: number): Promise<string | null> {
     try {
-      return (await fs.readFile(this.file, 'utf8')).trim() || null;
+      return (await fs.readFile(this.file(athleteId), 'utf8')).trim() || null;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null;
       throw err;
@@ -24,16 +20,21 @@ export class GoalStorage {
   }
 
   /** Texto vazio apaga o objetivo. */
-  async save(goal: string): Promise<string | null> {
+  async save(athleteId: number, goal: string): Promise<string | null> {
+    const file = this.file(athleteId);
     const text = goal.trim();
     if (!text) {
-      await fs.rm(this.file, { force: true });
+      await fs.rm(file, { force: true });
       return null;
     }
-    await fs.mkdir(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp`;
     await fs.writeFile(tmp, `${text}\n`);
-    await fs.rename(tmp, this.file);
+    await fs.rename(tmp, file);
     return text;
+  }
+
+  private file(athleteId: number): string {
+    return path.join(this.storage.userDir(athleteId), 'objetivo.txt');
   }
 }

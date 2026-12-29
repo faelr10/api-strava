@@ -23,7 +23,8 @@ export class StravaRateLimitError extends Error {
 @Injectable()
 export class StravaClient {
   private readonly pendingAuthStates = new Map<string, number>();
-  private refreshing: Promise<StravaTokens> | null = null;
+  /** Um refresh por atleta: o Strava invalida o refresh token antigo. */
+  private readonly refreshing = new Map<number, Promise<StravaTokens>>();
 
   constructor(
     private readonly config: ConfigService,
@@ -58,19 +59,27 @@ export class StravaClient {
 
   async exchangeCode(code: string): Promise<StravaTokens> {
     const tokens = await this.tokenRequest({ grant_type: 'authorization_code', code });
-    await this.storage.saveTokens(tokens);
+    const athleteId = tokens.athlete?.id;
+    if (!athleteId) {
+      throw new UnauthorizedException('O Strava não devolveu o atleta. Abra /strava/connect de novo');
+    }
+    await this.storage.saveTokens(athleteId, tokens);
     return tokens;
   }
 
-  async get<T>(path: string, query: Record<string, string | number | undefined> = {}): Promise<T> {
+  async get<T>(
+    athleteId: number,
+    path: string,
+    query: Record<string, string | number | undefined> = {},
+  ): Promise<T> {
     const url = new URL(API_BASE + path);
     for (const [key, value] of Object.entries(query)) {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
-    let res = await this.fetchWithToken(url, await this.getAccessToken());
+    let res = await this.fetchWithToken(url, await this.getAccessToken(athleteId));
     if (res.status === 401) {
-      res = await this.fetchWithToken(url, (await this.refresh()).access_token);
+      res = await this.fetchWithToken(url, (await this.refresh(athleteId)).access_token);
     }
 
     if (res.status === 429) throw new StravaRateLimitError(res.headers.get('x-ratelimit-usage'));
@@ -107,23 +116,27 @@ export class StravaClient {
     }
   }
 
-  private async getAccessToken(): Promise<string> {
-    const tokens = await this.storage.getTokens();
+  private async getAccessToken(athleteId: number): Promise<string> {
+    const tokens = await this.storage.getTokens(athleteId);
     if (!tokens) {
       throw new UnauthorizedException('Strava não conectado. Abra /strava/connect primeiro');
     }
     const expiresSoon = tokens.expires_at - 60 <= Date.now() / 1000;
-    return expiresSoon ? (await this.refresh()).access_token : tokens.access_token;
+    return expiresSoon ? (await this.refresh(athleteId)).access_token : tokens.access_token;
   }
 
-  /** Requisições concorrentes compartilham o mesmo refresh, pois o Strava invalida o refresh token antigo. */
-  private refresh(): Promise<StravaTokens> {
-    this.refreshing ??= this.doRefresh().finally(() => (this.refreshing = null));
-    return this.refreshing;
+  /** Requisições concorrentes do mesmo atleta compartilham o refresh. */
+  private refresh(athleteId: number): Promise<StravaTokens> {
+    let pending = this.refreshing.get(athleteId);
+    if (!pending) {
+      pending = this.doRefresh(athleteId).finally(() => this.refreshing.delete(athleteId));
+      this.refreshing.set(athleteId, pending);
+    }
+    return pending;
   }
 
-  private async doRefresh(): Promise<StravaTokens> {
-    const current = await this.storage.getTokens();
+  private async doRefresh(athleteId: number): Promise<StravaTokens> {
+    const current = await this.storage.getTokens(athleteId);
     if (!current) {
       throw new UnauthorizedException('Strava não conectado. Abra /strava/connect primeiro');
     }
@@ -132,7 +145,7 @@ export class StravaClient {
       refresh_token: current.refresh_token,
     });
     const tokens = { ...fresh, athlete: fresh.athlete ?? current.athlete };
-    await this.storage.saveTokens(tokens);
+    await this.storage.saveTokens(athleteId, tokens);
     return tokens;
   }
 

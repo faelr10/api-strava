@@ -16,39 +16,44 @@ const INCREMENTAL_OVERLAP_S = 7 * 24 * 60 * 60;
 @Injectable()
 export class StravaService {
   private readonly logger = new Logger(StravaService.name);
-  private running = false;
+  private readonly running = new Set<number>();
 
   constructor(
     private readonly client: StravaClient,
     private readonly storage: StravaStorage,
   ) {}
 
-  async sync(options: SyncOptions): Promise<SyncResult> {
-    if (this.running) throw new ConflictException('Já existe uma sincronização em andamento');
-    this.running = true;
+  async sync(athleteId: number, options: SyncOptions): Promise<SyncResult> {
+    if (this.running.has(athleteId)) {
+      throw new ConflictException('Já existe uma sincronização em andamento');
+    }
+    this.running.add(athleteId);
     try {
-      return await this.runSync(options);
+      return await this.runSync(athleteId, options);
     } finally {
-      this.running = false;
+      this.running.delete(athleteId);
     }
   }
 
-  async getStatus(): Promise<StravaStatus> {
+  async getStatus(athleteId: number): Promise<StravaStatus> {
     const [tokens, state, activities] = await Promise.all([
-      this.storage.getTokens(),
-      this.storage.getState(),
-      this.storage.getActivities(),
+      this.storage.getTokens(athleteId),
+      this.storage.getState(athleteId),
+      this.storage.getActivities(athleteId),
     ]);
+    const athlete = tokens?.athlete;
+    const name = [athlete?.firstname, athlete?.lastname].filter(Boolean).join(' ');
     return {
       connected: tokens !== null,
       lastSyncAt: state.lastSyncAt ?? null,
       total: activities.length,
+      athlete: { id: athleteId, name: name || String(athleteId) },
     };
   }
 
   /** Inclui `best_efforts` resumidos quando o detalhe da atividade já foi baixado. */
-  async listActivities(limit: number, sport?: string) {
-    let activities = await this.storage.getActivities();
+  async listActivities(athleteId: number, limit: number, sport?: string) {
+    let activities = await this.storage.getActivities(athleteId);
     if (sport) {
       const wanted = sport.toLowerCase();
       activities = activities.filter(
@@ -57,7 +62,7 @@ export class StravaService {
     }
     return Promise.all(
       activities.slice(0, limit).map(async (activity) => {
-        const detail = await this.storage.getDetail(activity.id);
+        const detail = await this.storage.getDetail(athleteId, activity.id);
         const efforts = detail?.best_efforts as BestEffort[] | undefined;
         if (!efforts) return activity;
         return {
@@ -72,15 +77,15 @@ export class StravaService {
     );
   }
 
-  async getActivity(id: number): Promise<Record<string, unknown> | null> {
-    const detail = await this.storage.getDetail(id);
+  async getActivity(athleteId: number, id: number): Promise<Record<string, unknown> | null> {
+    const detail = await this.storage.getDetail(athleteId, id);
     if (detail) return detail;
-    return (await this.storage.getActivities()).find((a) => a.id === id) ?? null;
+    return (await this.storage.getActivities(athleteId)).find((a) => a.id === id) ?? null;
   }
 
-  private async runSync({ full, details }: SyncOptions): Promise<SyncResult> {
-    const state = await this.storage.getState();
-    const existing = await this.storage.getActivities();
+  private async runSync(athleteId: number, { full, details }: SyncOptions): Promise<SyncResult> {
+    const state = await this.storage.getState(athleteId);
+    const existing = await this.storage.getActivities(athleteId);
 
     let after: number | undefined;
     if (!full && state.listComplete && existing.length > 0) {
@@ -88,23 +93,23 @@ export class StravaService {
     }
     const mode = after === undefined ? 'full' : 'incremental';
 
-    const { activities: fetched, rateLimited: listRateLimited } = await this.fetchList(after);
+    const { activities: fetched, rateLimited: listRateLimited } = await this.fetchList(athleteId, after);
 
     let created: number;
     if (mode === 'full' && !listRateLimited) {
       const existingIds = new Set(existing.map((a) => a.id));
       created = fetched.filter((a) => !existingIds.has(a.id)).length;
-      await this.storage.saveActivities(fetched);
+      await this.storage.saveActivities(athleteId, fetched);
     } else {
-      created = await this.storage.upsertActivities(fetched);
+      created = await this.storage.upsertActivities(athleteId, fetched);
     }
 
-    await this.storage.saveState({
+    await this.storage.saveState(athleteId, {
       listComplete: state.listComplete || !listRateLimited,
       lastSyncAt: new Date().toISOString(),
     });
 
-    const all = await this.storage.getActivities();
+    const all = await this.storage.getActivities(athleteId);
     const result: SyncResult = {
       mode,
       fetched: fetched.length,
@@ -116,6 +121,7 @@ export class StravaService {
 
     if (details) {
       const { fetched: detailsFetched, pending, rateLimited } = await this.fetchMissingDetails(
+        athleteId,
         all,
         listRateLimited,
       );
@@ -124,16 +130,16 @@ export class StravaService {
       result.rateLimited ||= rateLimited;
     }
 
-    this.logger.log(`Sync concluído: ${JSON.stringify(result)}`);
+    this.logger.log(`Sync do atleta ${athleteId} concluído: ${JSON.stringify(result)}`);
     return result;
   }
 
-  private async fetchList(after?: number) {
+  private async fetchList(athleteId: number, after?: number) {
     const activities: StravaActivity[] = [];
     for (let page = 1; ; page++) {
       let batch: StravaActivity[];
       try {
-        batch = await this.client.get<StravaActivity[]>('/athlete/activities', {
+        batch = await this.client.get<StravaActivity[]>(athleteId, '/athlete/activities', {
           per_page: PAGE_SIZE,
           page,
           after,
@@ -150,16 +156,20 @@ export class StravaService {
     }
   }
 
-  private async fetchMissingDetails(activities: StravaActivity[], skip: boolean) {
-    const have = await this.storage.listDetailIds();
+  private async fetchMissingDetails(
+    athleteId: number,
+    activities: StravaActivity[],
+    skip: boolean,
+  ) {
+    const have = await this.storage.listDetailIds(athleteId);
     const missing = activities.filter((a) => !have.has(a.id));
     if (skip) return { fetched: 0, pending: missing.length, rateLimited: true };
 
     let fetched = 0;
     for (const activity of missing) {
       try {
-        const detail = await this.client.get(`/activities/${activity.id}`);
-        await this.storage.saveDetail(activity.id, detail);
+        const detail = await this.client.get(athleteId, `/activities/${activity.id}`);
+        await this.storage.saveDetail(athleteId, activity.id, detail);
         fetched++;
       } catch (err) {
         if (err instanceof StravaRateLimitError) {
