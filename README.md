@@ -62,7 +62,7 @@ dos seus dados: carga dos últimos 7 e 28 dias, descanso, tendência de ritmo e 
   - 80/20 (Matt Fitzgerald): distribuição de intensidade dos últimos 28 dias.
   - Pete Pfitzinger: progressão de até ~10% por semana e semana de recuperação.
   - Hal Higdon: regras para o perfil iniciante.
-  - Leitura do dia (`prontidao.nivel`: livre, moderado ou cansado): define a dose de qualquer treino; cansado transforma longão e tiro na versão leve.
+  - Leitura do dia (`prontidao.nivel`: livre, moderado ou cansado): ajusta a dose do treino pedido. Cansado reduz um pouco o volume; o treino continua útil e a rodagem fica perto da distância habitual.
 - **Projeção do objetivo** (`GET /coach/projecao` e ferramenta `projecao_objetivo` do treinador):
   estima o tempo atual na distância da meta pelo melhor desempenho equivalente dos últimos 28 dias
   (fórmula de Riegel com expoente ajustado ao volume semanal, usando só corridas e esforços de pelo menos 40% da distância),

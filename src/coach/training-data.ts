@@ -88,11 +88,11 @@ function paceAtVdot(vdot: number, fraction: number): number {
 
 export type ReadinessLevel = 'livre' | 'moderado' | 'cansado';
 /** Desloca a faixa de ritmo inteira (todos os tipos de treino) conforme o nível de hoje. */
-const PACE_SLOWDOWN: Record<ReadinessLevel, number> = { livre: 1, moderado: 1.02, cansado: 1.04 };
+const PACE_SLOWDOWN: Record<ReadinessLevel, number> = { livre: 1, moderado: 1.01, cansado: 1.03 };
 const DOSE: Record<ReadinessLevel, string> = {
-  livre: 'dose cheia: o tipo pedido pode ser feito na versão completa',
-  moderado: 'dose moderada: qualquer tipo, mas sem progredir volume e com ritmo no lado lento da faixa',
-  cansado: 'dose leve: qualquer tipo pedido vira a versão leve (mais curta e mais lenta); o ideal seria rodagem leve ou descanso',
+  livre: 'dose cheia: o tipo pedido pode ser feito na versão completa, no meio ou na metade de cima da faixa',
+  moderado: 'dose normal com cautela: mantenha o tipo pedido e o volume habitual; só evite empilhar outro treino forte se o último forte foi ontem',
+  cansado: 'dose reduzida: o treino pedido continua útil, um pouco mais curto; rodagem leve segue perto da distância habitual',
 };
 const REFERENCE_WINDOW_DAYS = 90;
 /** Folga aceita na validação: um pouco mais rápido ou mais lento que a faixa calculada. */
@@ -264,7 +264,7 @@ export class TrainingData {
       km_ultimos_28_dias: km28,
       media_semanal_28_dias_km: round(chronic),
       razao_carga_aguda_cronica: chronic > 0 ? round(km7 / chronic, 2) : null,
-      interpretacao_razao: 'acima de ~1,3 = risco de sobrecarga; abaixo de ~0,8 = destreino',
+      interpretacao_razao: 'perto de 1 = carga parecida com o habitual; acima de ~1,5 = bem acima do habitual; abaixo de ~0,8 = abaixo do habitual',
       pace_medio_corridas_3km_ou_mais: {
         ultimos_14_dias: steady(0, 14),
         de_14_a_28_dias_atras: steady(14, 28),
@@ -305,39 +305,39 @@ export class TrainingData {
     };
     const avgRun = this.avgRunKm();
     const lightLoad = acwr !== null && acwr <= 1;
-    if (lastHard && lastHard.daysAgo < 2) {
+    if (lastHard && lastHard.daysAgo === 0) {
+      flag(3, `treino forte hoje (${isoDay(lastHard.date)})`);
+    } else if (lastHard && lastHard.daysAgo === 1) {
       const smallSession = lastHard.activity.distance / 1000 <= avgRun * 1.1;
       if (lightLoad && smallSession) {
-        flag(1, `treino forte ${this.when(lastHard)} (${isoDay(lastHard.date)}), mas curto (${round(lastHard.activity.distance / 1000, 1)} km) e com carga baixa; nada de tiro hoje, mas volume leve está liberado`);
+        flag(1, `treino forte ontem (${isoDay(lastHard.date)}), mas curto (${round(lastHard.activity.distance / 1000, 1)} km) e com carga baixa; evite outro tiro hoje, volume leve está liberado`);
       } else {
-        flag(2, `treino forte ${this.when(lastHard)} (${isoDay(lastHard.date)}); tiros pedem 48 h de intervalo`);
+        flag(1, `treino forte ontem (${isoDay(lastHard.date)}); hoje prefira não repetir tiro, mas rodagem ou longão leve cabem`);
       }
-    } else if (lastHard && lastHard.daysAgo === 2) {
-      flag(1, `treino forte há 2 dias (${isoDay(lastHard.date)}); ainda em recuperação parcial`);
     }
-    if (lastLong && lastLong !== lastHard && lastLong.daysAgo < 2) {
-      flag(2, `longão ${this.when(lastLong)} (${isoDay(lastLong.date)})`);
-    } else if (lastLong && lastLong !== lastHard && lastLong.daysAgo === 2) {
-      flag(1, `longão há 2 dias (${isoDay(lastLong.date)})`);
+    if (lastLong && lastLong !== lastHard && lastLong.daysAgo === 0) {
+      flag(3, `longão hoje (${isoDay(lastLong.date)})`);
+    } else if (lastLong && lastLong !== lastHard && lastLong.daysAgo === 1) {
+      flag(1, `longão ontem (${isoDay(lastLong.date)}); recuperação de um dia costuma bastar`);
     }
-    if (acwr !== null && acwr > 1.3) flag(2, `razão de carga ${acwr} acima de 1,3`);
-    else if (acwr !== null && acwr > 1.15) flag(1, `razão de carga ${acwr} subindo (acima de 1,15)`);
+    if (acwr !== null && acwr > 1.5) flag(2, `razão de carga ${acwr} bem acima do habitual`);
+    else if (acwr !== null && acwr > 1.3) flag(1, `razão de carga ${acwr} acima de 1,3`);
     const todayKm = this.runs.filter((r) => r.daysAgo === 0).reduce((s, r) => s + r.activity.distance, 0) / 1000;
-    if (todayKm >= 3) flag(2, `já correu ${round(todayKm, 1)} km hoje`);
+    if (todayKm >= 3) flag(3, `já correu ${round(todayKm, 1)} km hoje`);
     if ([1, 2, 3].every((d) => this.runs.some((r) => r.daysAgo === d))) flag(1, 'correu nos últimos 3 dias seguidos');
 
-    const nivel: ReadinessLevel = score >= 2 ? 'cansado' : score === 1 ? 'moderado' : 'livre';
+    const nivel: ReadinessLevel = score >= 3 ? 'cansado' : score >= 1 ? 'moderado' : 'livre';
     return {
       nivel,
       cansado: nivel === 'cansado',
-      pronto_para_treino_forte: nivel !== 'cansado',
+      pronto_para_treino_forte: nivel === 'livre' || (nivel === 'moderado' && (!lastHard || lastHard.daysAgo >= 2)),
       motivos,
       dose_do_dia: DOSE[nivel],
       carga: this.loadReading(acwr),
       treino_indicado_hoje: nivel === 'cansado'
-        ? 'rodagem leve ou descanso'
+        ? 'rodagem leve; se o atleta pedir tiro ou longão, faça uma versão um pouco mais curta'
         : nivel === 'moderado'
-          ? 'rodagem leve ou longão moderado; tiro só na versão reduzida'
+          ? 'qualquer tipo, sem empilhar dois treinos fortes; longão repetindo a última distância ou subindo até ~1 km'
           : 'qualquer treino; bom dia para tiro ou longão',
       ja_correu_hoje: last?.daysAgo === 0,
       ultima_corrida: last ? this.describe(last) : null,
@@ -420,9 +420,9 @@ export class TrainingData {
 
   /** Teto da parte principal por zona (Daniels: R até 5% do volume semanal, I até 8%, T até 10%), dosado pelo nível. */
   private zoneCaps(weekly: number, nivel: ReadinessLevel, min: number) {
-    const dose = { livre: 1, moderado: 0.8, cansado: 0.6 }[nivel];
+    const dose = { livre: 1, moderado: 0.9, cansado: 0.75 }[nivel];
     const cap = (pct: number, floor: number) => round(Math.max(min, Math.max(floor, pct * weekly) * dose), 2);
-    return { R: cap(0.05, 1.2), I: cap(0.08, 1.6), T: cap(0.1, 3) };
+    return { R: cap(0.05, 2), I: cap(0.08, 2.4), T: cap(0.1, 4) };
   }
 
   limits(type: 'tiro' | 'rodagem' | 'longao') {
@@ -430,7 +430,7 @@ export class TrainingData {
     const avg = this.avgRunKm();
     const longest = this.longestRecentKm();
     const nivel = this.readiness().nivel;
-    const tired = nivel !== 'livre';
+    const tired = nivel === 'cansado';
     if (!avg) return { tipo: type, erro: 'Sem corridas nas últimas 4 semanas para calcular limites' };
 
     if (type === 'tiro') {
@@ -459,9 +459,9 @@ export class TrainingData {
       const acwr = this.acwr();
       const lowLoad = acwr !== null && acwr <= 1;
       const [minF, maxF] = {
-        livre: lowLoad ? [0.9, 1.3] : [0.8, 1.2],
-        moderado: lowLoad ? [0.8, 1.15] : [0.7, 1],
-        cansado: [0.5, 0.85],
+        livre: lowLoad ? [0.95, 1.35] : [0.85, 1.25],
+        moderado: lowLoad ? [0.85, 1.2] : [0.8, 1.1],
+        cansado: [0.7, 1],
       }[nivel];
       const min = Math.max(2, minF * avg);
       let max = avg * maxF;
@@ -476,18 +476,20 @@ export class TrainingData {
       };
     }
     const base = longest ?? avg * 1.5;
-    const [minF, maxF] = { livre: [0.8, 1.15], moderado: [0.75, 1], cansado: [0.6, 0.8] }[nivel];
-    const max = Math.min(base * maxF, base + 2);
+    const [minF, maxF] = { livre: [0.9, 1.2], moderado: [0.85, 1.05], cansado: [0.75, 0.95] }[nivel];
+    const max = Math.min(base * maxF, base + 2.5);
     const min = Math.min(Math.max(base * minF, avg * 1.2), max);
     return {
       tipo: type,
       nivel,
-      versao: { livre: 'longão normal (pode progredir até ~15% sobre o maior recente)', moderado: 'longão moderado (repetir a distância, sem progredir)', cansado: 'longão leve (mais curto e mais lento; recuperação ativa com volume)' }[nivel],
+      versao: { livre: 'longão normal (pode progredir 1 a 2 km sobre o maior recente)', moderado: 'longão moderado (repetir a distância ou subir pouco)', cansado: 'longão um pouco mais curto, ainda em distância de longão' }[nivel],
       distancia_km: { minimo: round(min, 2), maximo: round(max, 2) },
       maior_corrida_28_dias_km: longest,
-      aviso: max > weekly * 0.35
+      aviso: weekly >= 30 && max > weekly * 0.35
         ? `o longão passa de 35% do volume semanal médio (${round(weekly)} km); mencione esse risco`
-        : undefined,
+        : longest && max > longest + 2
+          ? `o longão de hoje pode passar cerca de 2 km do maior recente (${longest} km); isso cabe se o nível estiver livre e o objetivo pedir mais distância`
+          : undefined,
       reduzido_por_cansaco: tired,
     };
   }
@@ -614,7 +616,7 @@ export class TrainingData {
   }
 
   /**
-   * Plano conservador montado só com os ritmos-alvo e limites calculados, usado quando o modelo
+   * Plano de segurança montado só com os ritmos-alvo e limites calculados, usado quando o modelo
    * esgota as tentativas. Retorna null se faltarem dados ou se o plano não passar na validação.
    */
   fallbackPlan(tipo: WorkoutPlan['tipo'], requested: string): WorkoutPlan | null {
@@ -940,11 +942,11 @@ export class TrainingData {
       media_semanal_km: round(this.chronicWeeklyKm()),
       leitura,
       orientacao: {
-        'sem dados': 'sem histórico suficiente; seja conservador',
+        'sem dados': 'sem histórico suficiente; use distâncias parecidas com as corridas recentes',
         baixa: 'carga abaixo do habitual: há espaço para volume; treinos leves devem ter pelo menos a distância média das corridas (ou mais)',
         'normal-baixa': 'carga um pouco abaixo do habitual: mantenha o volume normal; leve não significa curto',
-        'normal-alta': 'carga um pouco acima do habitual: segure o volume (não progrida) dentro da faixa que "limites_treino" já devolve; o ajuste de ritmo já vem pelo "nível"',
-        alta: 'carga acima do habitual: fique perto do mínimo da faixa de "limites_treino"; essa razão de carga já contou para o "nível" em prontidao, então não reduza o ritmo de novo só por causa da carga',
+        'normal-alta': 'carga um pouco acima do habitual: mantenha o volume da sessão dentro da faixa de "limites_treino"; se o nível for livre, uma progressão pequena do longão ainda cabe',
+        alta: 'carga acima do habitual: fique no meio ou um pouco abaixo do meio da faixa de "limites_treino"; essa razão de carga já contou para o "nível" em prontidao, então não reduza o ritmo de novo só por causa da carga',
       }[leitura],
     };
   }
@@ -990,9 +992,9 @@ export class TrainingData {
       volume_maximo_sugerido_semana_atual_km: round(Math.max(w1, w2) * (building ? 0.8 : 1.1)),
       semana_de_recuperacao_sugerida: building,
       regra: building
-        ? '3 semanas seguidas de aumento: esta deve ser uma semana de recuperação (~20% menos volume)'
+        ? '3 semanas seguidas de aumento: esta deve ser uma semana de recuperação (~20% menos volume), com sessões ainda perto da distância habitual'
         : growth !== null && growth > 10
-          ? `a última semana subiu ${growth}%, acima dos ~10% recomendados; segure o volume`
+          ? `a última semana subiu ${growth}%; nesta semana mantenha o volume semanal perto da anterior, sem encolher a sessão de hoje abaixo da distância habitual`
           : 'aumente no máximo ~10% por semana',
     };
   }

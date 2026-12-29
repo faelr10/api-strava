@@ -129,7 +129,7 @@ export class CoachService {
         ? [
             {
               role: 'system' as const,
-              content: `Objetivo do atleta: "${goal}". Considere-o em toda análise: use a ferramenta "projecao_objetivo" para saber a estimativa atual, a tendência e a previsão de quando a meta será atingida, e cite esses números (não calcule por conta própria) e escolha treinos que contribuam para ele, sem passar por cima da prontidão e dos limites.`,
+              content: `Objetivo do atleta: "${goal}". Considere-o em toda análise: use a ferramenta "projecao_objetivo" para saber a estimativa atual, a tendência e a previsão de quando a meta será atingida, e cite esses números (não calcule por conta própria). Escolha treinos que aproximem essa meta, dentro da prontidão e dos limites já calculados.`,
             },
           ]
         : []),
@@ -236,9 +236,9 @@ export class CoachService {
     const km = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
     const readiness = data.readiness();
     const intro = readiness.nivel === 'cansado'
-      ? `Você está com sinais de cansaço (${readiness.motivos.join('; ')}), então este treino está na versão leve: mais curto e mais lento.`
+      ? `Há sinais de fadiga (${readiness.motivos.join('; ')}), então este treino vem um pouco mais curto, ainda com volume útil.`
       : readiness.nivel === 'moderado'
-        ? `Há sinais de carga recente (${readiness.motivos.join('; ')}), então o treino está em dose moderada, sem progredir volume.`
+        ? `Há carga recente (${readiness.motivos.join('; ')}), então o treino mantém o tipo pedido sem empilhar outro estímulo forte.`
         : 'Você está pronto para treinar hoje; este é o treino indicado pelos seus dados recentes.';
     if (p.tipo === 'descanso') {
       return `${intro}\n\n### Treino de hoje\n- **Descanso.** Recuperação ativa leve (caminhada, mobilidade) é opcional.`;
